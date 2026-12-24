@@ -29,6 +29,8 @@ class SettingsStore(context: Context) {
       accentPreset = LiquidAccentPreset.entries.firstOrNull { it.name == accentName } ?: LiquidAccentPreset.AQUA,
       glassOpacity = GlassOpacityLevel.entries.firstOrNull { it.name == opacityName } ?: GlassOpacityLevel.SUBTLE,
       autoPlayNext = prefs.getBoolean(KEY_AUTOPLAY_NEXT, true),
+      glassHudMode = prefs.getBoolean(KEY_GLASS_HUD_MODE_V2, false),
+      autoDimEnabled = prefs.getBoolean(KEY_AUTO_DIM_IDLE, false),
     )
   }
 
@@ -41,6 +43,8 @@ class SettingsStore(context: Context) {
       .putString(KEY_ACCENT_PRESET, layout.accentPreset.name)
       .putString(KEY_GLASS_OPACITY, layout.glassOpacity.name)
       .putBoolean(KEY_AUTOPLAY_NEXT, layout.autoPlayNext)
+      .putBoolean(KEY_GLASS_HUD_MODE_V2, layout.glassHudMode)
+      .putBoolean(KEY_AUTO_DIM_IDLE, layout.autoDimEnabled)
       .apply()
   }
 
@@ -50,10 +54,28 @@ class SettingsStore(context: Context) {
     prefs.edit().putString(KEY_DISCOVERED_ROUTES, encodeRoutes(routes.take(60))).apply()
   }
 
-  fun loadPinnedRouteUrls(): Set<String> = prefs.getStringSet(KEY_PINNED_URLS, emptySet())?.toSet() ?: emptySet()
+  fun loadPinnedFavoriteKeys(): List<String> {
+    val raw = prefs.getString(KEY_PINNED_ORDER, null)
+    if (!raw.isNullOrBlank()) {
+      val parsed = runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+          for (i in 0 until arr.length()) {
+            val k = arr.optString(i).trim()
+            if (k.isNotBlank() && !contains(k)) add(k)
+          }
+        }
+      }.getOrDefault(emptyList())
+      if (parsed.isNotEmpty()) return parsed
+    }
+    // Migrate legacy unordered URL set seamlessly if present
+    return prefs.getStringSet(KEY_PINNED_URLS, emptySet())?.toList().orEmpty()
+  }
 
-  fun savePinnedRouteUrls(urls: Set<String>) {
-    prefs.edit().putStringSet(KEY_PINNED_URLS, urls).apply()
+  fun savePinnedFavoriteKeys(keys: List<String>) {
+    val arr = JSONArray()
+    keys.distinct().take(30).forEach { arr.put(it) }
+    prefs.edit().putString(KEY_PINNED_ORDER, arr.toString()).apply()
   }
 
   fun loadRecentRoutes(): List<GameRoute> = decodeRoutes(prefs.getString(KEY_RECENT_ROUTES, null)).take(5)
@@ -179,8 +201,11 @@ class SettingsStore(context: Context) {
     const val KEY_ACCENT_PRESET = "accent_preset"
     const val KEY_GLASS_OPACITY = "glass_opacity"
     const val KEY_AUTOPLAY_NEXT = "autoplay_next"
+    const val KEY_GLASS_HUD_MODE_V2 = "glass_hud_mode_v2"
+    const val KEY_AUTO_DIM_IDLE = "auto_dim_idle_20s"
     const val KEY_DISCOVERED_ROUTES = "discovered_routes_json"
     const val KEY_PINNED_URLS = "pinned_route_urls"
+    const val KEY_PINNED_ORDER = "pinned_favorites_order_json"
     const val KEY_RECENT_ROUTES = "recent_routes_json"
     const val KEY_CUSTOM_TRACKS = "custom_youtube_tracks_json"
     const val KEY_CURRENCY_RATES = "calculator_currency_rates_json"

@@ -16,29 +16,39 @@ object RouteScannerScript {
     (function() {
       try {
         var styleId = 'cubita-fast-render';
-        if (!document.getElementById(styleId)) {
-          var style = document.createElement('style');
-          style.id = styleId;
-          style.textContent =
-            '* { -webkit-tap-highlight-color: transparent; }' +
-            'html { overscroll-behavior-y: contain; -webkit-text-size-adjust: 100%; }' +
-            '.backdrop-blur, .backdrop-blur-sm, .backdrop-blur-md, .backdrop-blur-lg {' +
-            '  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;' +
-            '}';
-          (document.head || document.documentElement).appendChild(style);
-        }
-        var head = document.head;
-        if (head && !document.getElementById('cubita-preconnect')) {
-          var origin = window.location.origin;
-          var link = document.createElement('link');
-          link.id = 'cubita-preconnect';
-          link.rel = 'preconnect';
-          link.href = origin;
-          head.appendChild(link);
-        }
+        var existing = document.getElementById(styleId);
+        if (existing) existing.remove();
+        var style = document.createElement('style');
+        style.id = styleId;
+        style.textContent =
+          '* { -webkit-tap-highlight-color: transparent; }' +
+          'html { overscroll-behavior-y: contain; -webkit-text-size-adjust: 100%; }' +
+          'html.cubita-glass-hud [data-cubita-cloaked="1"] {' +
+          '  opacity: 0 !important; pointer-events: none !important; transition: opacity 140ms ease;' +
+          '}';
+        (document.head || document.documentElement).appendChild(style);
+        window.__cubitaSetGlassHud = function(enabled) {
+          try {
+            var root = document.documentElement;
+            if (!root) return;
+            if (enabled) {
+              root.classList.add('cubita-glass-hud');
+            } else {
+              root.classList.remove('cubita-glass-hud');
+              var prev = document.querySelectorAll('[data-cubita-cloaked]');
+              for (var i = 0; i < prev.length; i++) {
+                prev[i].removeAttribute('data-cubita-cloaked');
+              }
+            }
+          } catch (e) {}
+        };
       } catch (e) {}
     })();
   """.trimIndent()
+
+  fun buildGlassHudToggleJs(enabled: Boolean): String =
+    "if(window.__cubitaSetGlassHud){window.__cubitaSetGlassHud($enabled);}" +
+      "else if(document.documentElement){document.documentElement.classList.${if (enabled) "add" else "remove"}('cubita-glass-hud');}"
 
   fun buildTriggerActionJs(actionId: String): String {
     val safeId = actionId.filter { it.isLetterOrDigit() || it == '_' }
@@ -232,6 +242,65 @@ object RouteScannerScript {
           }
         }
 
+        // Safe client-side scene detector: 'auth' (login/signup), 'creator' (character), or 'game'.
+        // NEVER reads input values or passwords — checks only URL, element existence, and headings.
+        function detectSceneKind() {
+          var path = ((window.location.pathname || '') + ' ' + (window.location.hash || '')).toLowerCase();
+          var hasPasswordField = !!document.querySelector('input[type="password"]');
+          var headingNodes = document.querySelectorAll('h1, h2, h3, [role="heading"]');
+          var headingText = '';
+          for (var hi = 0; hi < Math.min(headingNodes.length, 6); hi++) {
+            headingText += ' ' + cleanText(headingNodes[hi].innerText || headingNodes[hi].textContent, 50).toLowerCase();
+          }
+
+          var isAuthPath = /(login|signin|sign-in|signup|sign-up|register|registro|crear-cuenta|auth|acceso|password|recuperar)/.test(path);
+          var isAuthHeading = /(iniciar sesi|crear cuenta|regístrate|registrate|registrarse|olvidaste tu contrase|correo electr)/.test(headingText);
+          var isCreatorPath = /(character|personaje|avatar|creator|creador|onboarding|apariencia|vestir)/.test(path);
+          var isCreatorHeading = /(crea tu personaje|crear personaje|elige tu nombre|apariencia|color de piel|peinado|vestimenta|elige tu provincia|comenzar tu vida)/.test(headingText);
+
+          var scene = 'game';
+          if (hasPasswordField || isAuthPath || isAuthHeading) {
+            scene = 'auth';
+          } else if (isCreatorPath || isCreatorHeading) {
+            scene = 'creator';
+          }
+
+          if (window.CubitaBridge && typeof window.CubitaBridge.onSceneChanged === 'function') {
+            window.CubitaBridge.onSceneChanged(scene);
+          }
+          return scene;
+        }
+
+        var activeScene = detectSceneKind();
+
+        // Clear previous cloak markers before rescanning so newly appearing UI is never stuck hidden
+        var prevCloaked = document.querySelectorAll('[data-cubita-cloaked]');
+        for (var pc = 0; pc < prevCloaked.length; pc++) {
+          prevCloaked[pc].removeAttribute('data-cubita-cloaked');
+        }
+
+        // Only cloak small leaf <button> elements when user explicitly enabled Crystal HUD mode
+        var hudEnabled = document.documentElement && document.documentElement.classList.contains('cubita-glass-hud');
+        if (hudEnabled && activeScene === 'game') {
+          var dockRegex = /^(tienda|shop|store|anuncios?|avisos?|monedas?|remesas?|banco|personalizar|ropa|avatar|trabajo|empleo|negocios?|mi casa|casa|hogar|personas?|jugadores?|chat|mensajes?|mapa|viajar)$/i;
+          var cloakedCount = 0;
+          var actionKeys = Object.keys(actionMap);
+          for (var ak = 0; ak < actionKeys.length && cloakedCount < 6; ak++) {
+            var key = actionKeys[ak];
+            var entry = actionMap[key];
+            if (!entry || entry.type !== 'click' || !entry.el) continue;
+            var el = entry.el;
+            var tag = (el.tagName || '').toLowerCase();
+            if (tag !== 'button' || el.children.length > 2) continue;
+            var rect = el.getBoundingClientRect();
+            if (rect.width > 190 || rect.height > 64) continue;
+            var txt = cleanText(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent, 30);
+            if (!txt || !dockRegex.test(txt)) continue;
+            el.setAttribute('data-cubita-cloaked', '1');
+            cloakedCount++;
+          }
+        }
+
         window.__cubitaActions = actionMap;
 
         if (window.CubitaBridge && typeof window.CubitaBridge.onRoutesDiscovered === 'function') {
@@ -311,6 +380,7 @@ object RouteScannerScript {
             if (window.__cubitaScanTimer) clearTimeout(window.__cubitaScanTimer);
             window.__cubitaScanTimer = setTimeout(function() {
               try {
+                detectSceneKind();
                 detectLiveStatus();
                 if (window.CubitaBridge && typeof window.CubitaBridge.onNavigationChanged === 'function') {
                   window.CubitaBridge.onNavigationChanged(window.location.href, document.title || '');

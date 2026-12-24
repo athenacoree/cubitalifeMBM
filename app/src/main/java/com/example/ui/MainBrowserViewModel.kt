@@ -18,6 +18,7 @@ import com.example.model.CalculatorState
 import com.example.model.CurrencyPairRate
 import com.example.model.DEFAULT_CUBITA_URL
 import com.example.model.GameRoute
+import com.example.model.GameSceneKind
 import com.example.model.GlassOpacityLevel
 import com.example.model.LiquidAccentPreset
 import com.example.model.MIRROR_CUBITA_URL
@@ -47,7 +48,7 @@ class MainBrowserViewModel(application: Application) : AndroidViewModel(applicat
       currentUrl = initialLayout.activeMirrorUrl,
       layout = initialLayout,
       discoveredRoutes = settingsStore.loadCachedRoutes(),
-      pinnedRouteUrls = settingsStore.loadPinnedRouteUrls(),
+      pinnedFavoriteKeys = settingsStore.loadPinnedFavoriteKeys(),
       recentRoutes = settingsStore.loadRecentRoutes(),
       customTracks = settingsStore.loadCustomTracks(),
       calculator = CalculatorState(
@@ -165,12 +166,28 @@ class MainBrowserViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun togglePinRoute(route: GameRoute) {
-    if (route.isLiveScene) return // Pin only stable URL routes
+    val key = route.favoriteKey()
     _uiState.update { state ->
-      val updated = state.pinnedRouteUrls.toMutableSet()
-      if (!updated.add(route.url)) updated.remove(route.url)
-      settingsStore.savePinnedRouteUrls(updated)
-      state.copy(pinnedRouteUrls = updated)
+      val updated = state.pinnedFavoriteKeys.toMutableList()
+      if (!updated.remove(key)) {
+        updated.add(key)
+      }
+      settingsStore.savePinnedFavoriteKeys(updated)
+      state.copy(pinnedFavoriteKeys = updated)
+    }
+  }
+
+  fun movePinnedFavorite(key: String, delta: Int) {
+    _uiState.update { state ->
+      val list = state.pinnedFavoriteKeys.toMutableList()
+      val idx = list.indexOf(key)
+      if (idx < 0) return@update state
+      val target = (idx + delta).coerceIn(0, list.lastIndex)
+      if (target == idx) return@update state
+      val moved = list.removeAt(idx)
+      list.add(target, moved)
+      settingsStore.savePinnedFavoriteKeys(list)
+      state.copy(pinnedFavoriteKeys = list)
     }
   }
 
@@ -200,6 +217,24 @@ class MainBrowserViewModel(application: Application) : AndroidViewModel(applicat
         liveNotification = cleanNotif.ifBlank { state.liveNotification },
         hasUnreadNotification = hasUnread || isNewNotif,
       )
+    }
+  }
+
+  fun onSceneChanged(rawScene: String) {
+    val nextScene = when (rawScene.lowercase().trim()) {
+      "auth" -> GameSceneKind.AUTH
+      "creator" -> GameSceneKind.CREATOR
+      else -> GameSceneKind.GAME
+    }
+    _uiState.update { state ->
+      val nextStatus = when {
+        state.networkKind == NetworkKind.OFFLINE -> "Sin conexión"
+        nextScene == GameSceneKind.AUTH -> "Creando cuenta"
+        nextScene == GameSceneKind.CREATOR -> "Creando personaje"
+        state.liveStatus == "Creando cuenta" || state.liveStatus == "Creando personaje" -> "En línea"
+        else -> state.liveStatus
+      }
+      state.copy(sceneKind = nextScene, liveStatus = nextStatus)
     }
   }
 
@@ -262,6 +297,18 @@ class MainBrowserViewModel(application: Application) : AndroidViewModel(applicat
       GlassOpacityLevel.STRONG -> GlassOpacityLevel.SUBTLE
     }
     val updated = _uiState.value.layout.copy(glassOpacity = next)
+    settingsStore.saveLayout(updated)
+    _uiState.update { it.copy(layout = updated) }
+  }
+
+  fun toggleGlassHudMode() {
+    val updated = _uiState.value.layout.copy(glassHudMode = !_uiState.value.layout.glassHudMode)
+    settingsStore.saveLayout(updated)
+    _uiState.update { it.copy(layout = updated) }
+  }
+
+  fun toggleAutoDimMode() {
+    val updated = _uiState.value.layout.copy(autoDimEnabled = !_uiState.value.layout.autoDimEnabled)
     settingsStore.saveLayout(updated)
     _uiState.update { it.copy(layout = updated) }
   }

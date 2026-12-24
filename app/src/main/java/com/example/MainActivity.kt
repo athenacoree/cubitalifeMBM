@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -19,6 +20,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,11 +29,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -38,9 +44,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.engine.RouteScannerScript
 import com.example.engine.WebViewCallbacks
 import com.example.engine.WebViewFactory
+import com.example.model.GameSceneKind
 import com.example.ui.MainBrowserViewModel
 import com.example.ui.components.BooksOverlay
 import com.example.ui.components.CalculatorOverlay
+import com.example.ui.components.CrystalActionDock
 import com.example.ui.components.FloatingMenuPanel
 import com.example.ui.components.FloatingSafariBarOverlay
 import com.example.ui.components.OfflineOverlay
@@ -52,6 +60,7 @@ import com.example.ui.theme.HavanaDeepNavy
 class MainActivity : ComponentActivity() {
   private val viewModel: MainBrowserViewModel by viewModels()
   private var activeWebView: WebView? = null
+  private val lastTouchTick = mutableLongStateOf(0L)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -66,6 +75,7 @@ class MainActivity : ComponentActivity() {
       ) {
         CubitaGoApp(
           viewModel = viewModel,
+          lastTouchTick = lastTouchTick.longValue,
           onWebViewCreated = { activeWebView = it },
           onOpenExternal = { uri ->
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
@@ -73,6 +83,19 @@ class MainActivity : ComponentActivity() {
         )
       }
     }
+  }
+
+  override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+    val action = ev?.actionMasked
+    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
+      lastTouchTick.longValue = System.nanoTime()
+    } else if (action == MotionEvent.ACTION_MOVE) {
+      val now = System.nanoTime()
+      if (now - lastTouchTick.longValue > 1_000_000_000L) {
+        lastTouchTick.longValue = now
+      }
+    }
+    return super.dispatchTouchEvent(ev)
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -96,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    lastTouchTick.longValue = System.nanoTime()
     activeWebView?.onResume()
     activeWebView?.evaluateJavascript("if(window.__cubitaSetPaused) window.__cubitaSetPaused(false);", null)
     enterImmersiveFullscreen()
@@ -111,11 +135,33 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CubitaGoApp(
   viewModel: MainBrowserViewModel,
+  lastTouchTick: Long,
   onWebViewCreated: (WebView) -> Unit,
   onOpenExternal: (Uri) -> Unit,
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  var isIdleDimmed by remember { mutableStateOf(false) }
+
+  // Reset idle dim immediately on touch, disable, or open menu; dim softly after 20s without touches
+  val dimBlocked = !uiState.layout.autoDimEnabled ||
+    uiState.isMenuPanelOpen ||
+    uiState.isStatusPanelOpen ||
+    uiState.isBooksOpen ||
+    uiState.isCalculatorOpen ||
+    uiState.errorDescription != null
+  LaunchedEffect(dimBlocked, lastTouchTick) {
+    isIdleDimmed = false
+    if (!dimBlocked) {
+      delay(20_000L)
+      isIdleDimmed = true
+    }
+  }
+  val dimAlpha by animateFloatAsState(
+    targetValue = if (isIdleDimmed) 0.42f else 0f,
+    animationSpec = tween(durationMillis = if (isIdleDimmed) 700 else 220),
+    label = "idle_screen_dim",
+  )
 
   var fileUploadCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
   val filePickerLauncher = rememberLauncherForActivityResult(
@@ -136,6 +182,45 @@ private fun CubitaGoApp(
       "if(window.__cubitaSetPaused) window.__cubitaSetPaused($isOverlayCovering);",
       null,
     )
+  }
+
+  // Keep Crystal HUD button cloaking in sync with the user toggle and page loads
+  LaunchedEffect(uiState.layout.glassHudMode, uiState.isLoading, uiState.currentUrl, webViewRef) {
+    webViewRef?.evaluateJavascript(
+      RouteScannerScript.buildGlassHudToggleJs(uiState.layout.glassHudMode),
+      null,
+    )
+  }
+
+  val dispatchGameRoute: (com.example.model.GameRoute) -> Unit = { route ->
+    viewModel.clearError()
+    viewModel.closeMenuPanel()
+    val wv = webViewRef
+    if (wv != null) {
+      when (route.actionType) {
+        "click", "focus" -> {
+          val js = RouteScannerScript.buildTriggerActionJs(route.actionId)
+          if (js.isNotBlank()) {
+            wv.evaluateJavascript(js, null)
+          }
+          if (route.actionType == "focus") {
+            wv.requestFocus()
+            wv.postDelayed({
+              val imm = wv.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+              imm?.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT)
+            }, 160L)
+          } else {
+            wv.postDelayed({
+              wv.evaluateJavascript(RouteScannerScript.SCAN_JS, null)
+            }, 650L)
+          }
+        }
+        else -> {
+          viewModel.recordVisitedRoute(route)
+          wv.loadUrl(route.url)
+        }
+      }
+    }
   }
 
   BackHandler(
@@ -175,7 +260,13 @@ private fun CubitaGoApp(
           cache = viewModel.resourceCache,
           callbacks = WebViewCallbacks(
             onPageStarted = { url -> viewModel.onPageStarted(url) },
-            onPageFinished = { url, title -> viewModel.onPageFinished(url, title) },
+            onPageFinished = { url, title ->
+              viewModel.onPageFinished(url, title)
+              webViewRef?.evaluateJavascript(
+                RouteScannerScript.buildGlassHudToggleJs(viewModel.uiState.value.layout.glassHudMode),
+                null,
+              )
+            },
             onProgressChanged = { p -> viewModel.onProgressChanged(p) },
             onNavigationStateChanged = { url, title, canBack ->
               viewModel.onNavigationStateChanged(url, title, canBack)
@@ -184,6 +275,7 @@ private fun CubitaGoApp(
             onLiveStatusUpdated = { status, notif, unread ->
               viewModel.onLiveStatusUpdated(status, notif, unread)
             },
+            onSceneChanged = { scene -> viewModel.onSceneChanged(scene) },
             onError = { desc -> viewModel.onError(desc) },
             onExternalUrl = onOpenExternal,
             onShowFileChooser = { callback, params ->
@@ -238,6 +330,29 @@ private fun CubitaGoApp(
       )
     }
 
+    // Loose crystal replacement dock for real primary buttons detected inside the current game scene
+    CrystalActionDock(
+      visible = uiState.layout.glassHudMode &&
+        uiState.sceneKind == GameSceneKind.GAME &&
+        !isOverlayCovering &&
+        !uiState.isMenuPanelOpen &&
+        !uiState.isStatusPanelOpen &&
+        uiState.errorDescription == null,
+      routes = uiState.discoveredRoutes,
+      pinnedFavoriteKeys = uiState.pinnedFavoriteKeys,
+      barDockMode = uiState.layout.dockMode,
+      onTriggerRoute = dispatchGameRoute,
+    )
+
+    // Non-blocking gentle screen dim overlay after 20s idle (touches pass straight through to the game)
+    if (dimAlpha > 0.005f) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color.Black.copy(alpha = dimAlpha)),
+      )
+    }
+
     FloatingSafariBarOverlay(
       uiState = uiState,
       onStatusPillTap = { viewModel.toggleStatusPanel() },
@@ -253,35 +368,9 @@ private fun CubitaGoApp(
     FloatingMenuPanel(
       uiState = uiState,
       onDismiss = { viewModel.closeMenuPanel() },
-      onNavigateRoute = { route ->
-        viewModel.clearError()
-        viewModel.closeMenuPanel()
-        val wv = webViewRef ?: return@FloatingMenuPanel
-        when (route.actionType) {
-          "click", "focus" -> {
-            val js = RouteScannerScript.buildTriggerActionJs(route.actionId)
-            if (js.isNotBlank()) {
-              wv.evaluateJavascript(js, null)
-            }
-            if (route.actionType == "focus") {
-              wv.requestFocus()
-              wv.postDelayed({
-                val imm = wv.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT)
-              }, 160L)
-            } else {
-              wv.postDelayed({
-                wv.evaluateJavascript(RouteScannerScript.SCAN_JS, null)
-              }, 650L)
-            }
-          }
-          else -> {
-            viewModel.recordVisitedRoute(route)
-            wv.loadUrl(route.url)
-          }
-        }
-      },
+      onNavigateRoute = dispatchGameRoute,
       onTogglePinRoute = { viewModel.togglePinRoute(it) },
+      onMovePinnedFavorite = { key, delta -> viewModel.movePinnedFavorite(key, delta) },
       onDismissNotification = { viewModel.dismissNotificationBanner() },
       onRefreshMenu = {
         webViewRef?.evaluateJavascript(RouteScannerScript.SCAN_JS, null)
@@ -294,6 +383,8 @@ private fun CubitaGoApp(
       onOpenYouTube = { viewModel.openYouTube() },
       onOpenBooks = { viewModel.openBooks() },
       onOpenCalculator = { viewModel.openCalculator() },
+      onToggleGlassHud = { viewModel.toggleGlassHudMode() },
+      onToggleAutoDim = { viewModel.toggleAutoDimMode() },
       onSelectAccent = { viewModel.selectAccentPreset(it) },
       onCycleOpacity = { viewModel.cycleGlassOpacity() },
       onDismissNotification = { viewModel.dismissNotificationBanner() },

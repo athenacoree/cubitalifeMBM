@@ -51,6 +51,12 @@ enum class NetworkKind {
   OFFLINE,
 }
 
+enum class GameSceneKind {
+  GAME,
+  AUTH,
+  CREATOR,
+}
+
 @Immutable
 data class GameRoute(
   val label: String,
@@ -61,7 +67,10 @@ data class GameRoute(
   val actionType: String = "url", // "url", "click", or "focus"
   val actionId: String = "",
   val isLiveScene: Boolean = false,
-)
+) {
+  fun favoriteKey(): String =
+    if (isLiveScene) "scene:${label.lowercase().trim()}" else url
+}
 
 @Immutable
 data class CurrencyPairRate(
@@ -91,6 +100,8 @@ data class BarLayoutSettings(
   val accentPreset: LiquidAccentPreset = LiquidAccentPreset.AQUA,
   val glassOpacity: GlassOpacityLevel = GlassOpacityLevel.SUBTLE,
   val autoPlayNext: Boolean = true,
+  val glassHudMode: Boolean = false,
+  val autoDimEnabled: Boolean = false,
 )
 
 @Immutable
@@ -117,10 +128,11 @@ data class BrowserUiState(
   val liveNotification: String? = null,
   val hasUnreadNotification: Boolean = false,
   val discoveredRoutes: List<GameRoute> = emptyList(),
-  val pinnedRouteUrls: Set<String> = emptySet(),
+  val pinnedFavoriteKeys: List<String> = emptyList(),
   val recentRoutes: List<GameRoute> = emptyList(),
   val layout: BarLayoutSettings = BarLayoutSettings(),
   val networkKind: NetworkKind = NetworkKind.WIFI,
+  val sceneKind: GameSceneKind = GameSceneKind.GAME,
   val errorDescription: String? = null,
 )
 

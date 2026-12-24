@@ -9,6 +9,14 @@
     <string name="menu_books">Libros</string>
     <string name="menu_calculator">Calculadora</string>
     <string name="menu_refresh_game_items">Actualizar menú</string>
+    <string name="menu_search_hint">Buscar ruta, anuncio o persona…</string>
+    <string name="cd_clear_search">Limpiar búsqueda</string>
+    <string name="cd_move_up">Subir favorito</string>
+    <string name="cd_move_down">Bajar favorito</string>
+    <string name="hud_mode_glass">Botones cristal</string>
+    <string name="hud_mode_original">Botones originales</string>
+    <string name="auto_dim_on">Atenuar 20s: Sí</string>
+    <string name="auto_dim_off">Atenuar 20s: No</string>
 
     <string name="opacity_subtle">Sutil</string>
     <string name="opacity_medium">Media</string>

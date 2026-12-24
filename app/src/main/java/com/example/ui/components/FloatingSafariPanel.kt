@@ -32,16 +32,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Checkroom
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MonetizationOn
@@ -49,15 +54,21 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -104,32 +116,48 @@ fun FloatingMenuPanel(
   onDismiss: () -> Unit,
   onNavigateRoute: (GameRoute) -> Unit,
   onTogglePinRoute: (GameRoute) -> Unit,
+  onMovePinnedFavorite: (key: String, delta: Int) -> Unit,
   onDismissNotification: () -> Unit,
   onRefreshMenu: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val glass = LocalGlassTokens.current
-  val pinnedUrls = uiState.pinnedRouteUrls
+  var searchQuery by remember { mutableStateOf("") }
 
-  val pinnedRoutes = remember(uiState.discoveredRoutes, uiState.recentRoutes, pinnedUrls) {
-    val all = (uiState.discoveredRoutes + uiState.recentRoutes).associateBy { it.url }
-    pinnedUrls.mapNotNull { all[it] }
+  LaunchedEffect(uiState.isMenuPanelOpen) {
+    if (!uiState.isMenuPanelOpen) searchQuery = ""
   }
 
-  val recentUnpinned = remember(uiState.recentRoutes, pinnedUrls) {
-    uiState.recentRoutes.filterNot { it.url in pinnedUrls }.take(3)
+  val pinnedKeys = uiState.pinnedFavoriteKeys
+  val pinnedKeySet = remember(pinnedKeys) { pinnedKeys.toSet() }
+  val normalizedQuery = searchQuery.trim().lowercase()
+
+  val pinnedRoutes = remember(uiState.discoveredRoutes, uiState.recentRoutes, pinnedKeys, normalizedQuery) {
+    val all = (uiState.discoveredRoutes + uiState.recentRoutes).associateBy { it.favoriteKey() }
+    pinnedKeys.mapNotNull { all[it] }
+      .filter { normalizedQuery.isBlank() || it.label.lowercase().contains(normalizedQuery) }
   }
 
-  val remainingLive = remember(uiState.discoveredRoutes, pinnedUrls, recentUnpinned) {
-    val recentUrls = recentUnpinned.map { it.url }.toSet()
+  val recentUnpinned = remember(uiState.recentRoutes, pinnedKeySet, normalizedQuery) {
+    uiState.recentRoutes
+      .filterNot { it.favoriteKey() in pinnedKeySet }
+      .filter { normalizedQuery.isBlank() || it.label.lowercase().contains(normalizedQuery) }
+      .take(3)
+  }
+
+  val remainingLive = remember(uiState.discoveredRoutes, pinnedKeySet, recentUnpinned, normalizedQuery) {
+    val recentKeys = recentUnpinned.map { it.favoriteKey() }.toSet()
     uiState.discoveredRoutes
-      .filterNot { it.url in pinnedUrls || it.url in recentUrls }
+      .filterNot { it.favoriteKey() in pinnedKeySet || it.favoriteKey() in recentKeys }
+      .filter { normalizedQuery.isBlank() || it.label.lowercase().contains(normalizedQuery) }
       .sortedWith(
         compareByDescending<GameRoute> { it.isLiveScene }
           .thenBy { categoryPriority(it.category) }
           .thenBy { it.label.lowercase() },
       )
   }
+
+  val showSearchPill = uiState.discoveredRoutes.size >= 2 || searchQuery.isNotBlank()
 
   FloatingBubblesOverlay(
     visible = uiState.isMenuPanelOpen,
@@ -138,13 +166,22 @@ fun FloatingMenuPanel(
     panelTag = "floating_menu_panel",
     modifier = modifier,
   ) {
+    if (showSearchPill) {
+      MenuSearchOvalPill(
+        query = searchQuery,
+        onQueryChange = { searchQuery = it },
+        onClear = { searchQuery = "" },
+      )
+      Spacer(modifier = Modifier.height(6.dp))
+    }
+
     LazyColumn(
       verticalArrangement = Arrangement.spacedBy(2.dp),
       contentPadding = PaddingValues(vertical = 2.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       // Priority #1: Live incoming notification
-      val liveNotif = uiState.liveNotification?.takeIf { it.isNotBlank() }
+      val liveNotif = uiState.liveNotification?.takeIf { it.isNotBlank() && normalizedQuery.isBlank() }
       if (liveNotif != null) {
         item(key = "priority_notification") {
           OvalWaterBubble(
@@ -160,21 +197,24 @@ fun FloatingMenuPanel(
         }
       }
 
-      // Priority #2: Pinned favorite game shortcuts (long-press any route bubble to pin/unpin)
-      items(pinnedRoutes, key = { "pin_${it.url}" }) { route ->
-        OvalWaterBubble(
-          label = route.label,
-          icon = Icons.Rounded.Star,
-          accent = HavanaGold,
-          trailingIcon = Icons.Rounded.Star,
+      // Priority #2: Ordered pinned favorite shortcuts (long-press any bubble to pin/unpin, arrows reorder)
+      items(pinnedRoutes.size, key = { idx -> "pin_${pinnedRoutes[idx].favoriteKey()}" }) { idx ->
+        val route = pinnedRoutes[idx]
+        val favKey = route.favoriteKey()
+        val canReorder = normalizedQuery.isBlank() && pinnedKeys.size > 1
+        PinnedReorderBubble(
+          route = route,
+          canMoveUp = canReorder && pinnedKeys.indexOf(favKey) > 0,
+          canMoveDown = canReorder && pinnedKeys.indexOf(favKey) in 0 until pinnedKeys.lastIndex,
           onClick = { onNavigateRoute(route) },
           onLongClick = { onTogglePinRoute(route) },
-          testTag = "menu_pinned_${route.category.name.lowercase()}",
+          onMoveUp = { onMovePinnedFavorite(favKey, -1) },
+          onMoveDown = { onMovePinnedFavorite(favKey, 1) },
         )
       }
 
       // Priority #3: Recent visited sections
-      items(recentUnpinned, key = { "rec_${it.url}" }) { route ->
+      items(recentUnpinned, key = { "rec_${it.favoriteKey()}" }) { route ->
         OvalWaterBubble(
           label = route.label,
           icon = Icons.Rounded.History,
@@ -185,14 +225,17 @@ fun FloatingMenuPanel(
         )
       }
 
-      // Priority #4: Remaining live in-game routes
+      // Priority #4: Remaining live in-game routes & scene actions
       if (remainingLive.isEmpty() && pinnedRoutes.isEmpty() && recentUnpinned.isEmpty()) {
         item(key = "menu_refresh") {
           OvalWaterBubble(
             label = stringResource(R.string.menu_refresh_game_items),
             icon = Icons.Rounded.Refresh,
             accent = glass.accentBright,
-            onClick = onRefreshMenu,
+            onClick = {
+              searchQuery = ""
+              onRefreshMenu()
+            },
             testTag = "panel_refresh_items_bubble",
           )
         }
@@ -213,6 +256,127 @@ fun FloatingMenuPanel(
   }
 }
 
+@Composable
+private fun MenuSearchOvalPill(
+  query: String,
+  onQueryChange: (String) -> Unit,
+  onClear: () -> Unit,
+) {
+  val glass = LocalGlassTokens.current
+  val oval = RoundedCornerShape(50)
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(44.dp)
+      .clip(oval)
+      .background(Brush.verticalGradient(listOf(glass.barFill, glass.panelCard)))
+      .border(1.1.dp, liquidGlassBorderBrush(glass.accentBright, emphasis = query.isNotBlank()), oval)
+      .padding(start = 14.dp, end = if (query.isNotBlank()) 0.dp else 14.dp)
+      .testTag("menu_search_pill"),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(
+      imageVector = Icons.Rounded.Search,
+      contentDescription = null,
+      tint = glass.accentBright,
+      modifier = Modifier.size(16.dp),
+    )
+    Spacer(modifier = Modifier.width(8.dp))
+    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+      if (query.isEmpty()) {
+        Text(
+          text = stringResource(R.string.menu_search_hint),
+          style = MaterialTheme.typography.bodySmall.copy(
+            fontSize = 12.sp,
+            shadow = LiquidLabelShadow,
+          ),
+          color = Color.White.copy(alpha = 0.72f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.labelLarge.copy(
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = Color.White,
+          shadow = LiquidLabelShadow,
+        ),
+        cursorBrush = SolidColor(glass.accentBright),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("menu_search_input"),
+      )
+    }
+    if (query.isNotBlank()) {
+      IconButton(onClick = onClear, modifier = Modifier.testTag("menu_search_clear")) {
+        Icon(
+          imageVector = Icons.Rounded.Close,
+          contentDescription = stringResource(R.string.cd_clear_search),
+          tint = Color.White,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PinnedReorderBubble(
+  route: GameRoute,
+  canMoveUp: Boolean,
+  canMoveDown: Boolean,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+  onMoveUp: () -> Unit,
+  onMoveDown: () -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    OvalWaterBubble(
+      label = route.label,
+      icon = Icons.Rounded.Star,
+      accent = HavanaGold,
+      onClick = onClick,
+      onLongClick = onLongClick,
+      testTag = "menu_pinned_${route.category.name.lowercase()}",
+      modifier = Modifier.weight(1f),
+    )
+    if (canMoveUp || canMoveDown) {
+      IconButton(
+        onClick = onMoveUp,
+        enabled = canMoveUp,
+        modifier = Modifier.testTag("fav_move_up_${route.category.name.lowercase()}"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.KeyboardArrowUp,
+          contentDescription = stringResource(R.string.cd_move_up),
+          tint = if (canMoveUp) Color.White else Color.White.copy(alpha = 0.25f),
+          modifier = Modifier.size(18.dp),
+        )
+      }
+      IconButton(
+        onClick = onMoveDown,
+        enabled = canMoveDown,
+        modifier = Modifier.testTag("fav_move_down_${route.category.name.lowercase()}"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.KeyboardArrowDown,
+          contentDescription = stringResource(R.string.cd_move_down),
+          tint = if (canMoveDown) Color.White else Color.White.copy(alpha = 0.25f),
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  }
+}
+
 /**
  * Independent Status Pill Menu: loose, independent crystal-transparent floating oval bubbles
  * with NO enclosing box/border. Contains Status, YouTube, Libros, Calculadora, plus loose
@@ -225,6 +389,8 @@ fun StatusExtrasPanel(
   onOpenYouTube: () -> Unit,
   onOpenBooks: () -> Unit,
   onOpenCalculator: () -> Unit,
+  onToggleGlassHud: () -> Unit,
+  onToggleAutoDim: () -> Unit,
   onSelectAccent: (LiquidAccentPreset) -> Unit,
   onCycleOpacity: () -> Unit,
   onDismissNotification: () -> Unit,
@@ -283,6 +449,32 @@ fun StatusExtrasPanel(
         accent = SeaEmerald,
         onClick = onOpenCalculator,
         testTag = "status_calculator_bubble",
+      )
+
+      OvalWaterBubble(
+        label = stringResource(
+          if (uiState.layout.glassHudMode) R.string.hud_mode_glass else R.string.hud_mode_original,
+        ),
+        icon = Icons.Rounded.AutoAwesome,
+        accent = if (uiState.layout.glassHudMode) glass.accentBright else Color.White,
+        onClick = {
+          onToggleGlassHud()
+          onDismiss()
+        },
+        testTag = "status_glass_hud_toggle",
+      )
+
+      OvalWaterBubble(
+        label = stringResource(
+          if (uiState.layout.autoDimEnabled) R.string.auto_dim_on else R.string.auto_dim_off,
+        ),
+        icon = Icons.Rounded.Brightness4,
+        accent = if (uiState.layout.autoDimEnabled) HavanaGold else Color.White,
+        onClick = {
+          onToggleAutoDim()
+          onDismiss()
+        },
+        testTag = "status_auto_dim_toggle",
       )
 
       // Loose independent floating color droplets + loose opacity glass bubble (no outer box!)
@@ -456,8 +648,8 @@ private fun FloatingBubblesOverlay(
       ) {
         Column(
           modifier = Modifier
-            .widthIn(min = 216.dp, max = 250.dp)
-            .heightIn(max = 330.dp)
+            .widthIn(min = 248.dp, max = 286.dp)
+            .heightIn(max = 370.dp)
             .testTag(panelTag),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {

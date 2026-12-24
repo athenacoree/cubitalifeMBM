@@ -24,7 +24,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +82,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +115,7 @@ import com.example.ui.theme.SeaEmerald
 import com.example.ui.theme.SunsetCoral
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val YT_MOBILE_UA =
@@ -213,10 +219,13 @@ fun YouTubePlayerOverlay(
     val containerW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
     val containerH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
+    val minSoloW = 172.dp
+    val maxSoloW = (maxWidth - 28.dp).coerceAtLeast(220.dp)
+    var soloWidthDp by remember { mutableStateOf(270.dp) }
     val videoWidthDp = if (isPickerOpen) {
       (maxWidth - 36.dp).coerceIn(220.dp, 390.dp)
     } else {
-      (maxWidth * 0.76f).coerceIn(220.dp, 320.dp)
+      soloWidthDp.coerceIn(minSoloW, maxSoloW)
     }
     val videoWidthPx = with(density) { videoWidthDp.toPx() }
     val videoHeightPx = videoWidthPx * (9f / 16f)
@@ -225,34 +234,52 @@ fun YouTubePlayerOverlay(
     val outerH = videoHeightPx + padPx * 2f
     val cornerRadiusPx = with(density) { 28.dp.toPx() }
 
+    val edgeMarginPx = with(density) { 8.dp.toPx() }
+    val topSafeY = with(density) { 54.dp.toPx() }
+    val bottomSafeY = (containerH - outerH - with(density) { 22.dp.toPx() }).coerceAtLeast(topSafeY)
+    val rightSafeX = (containerW - outerW - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+
     val pickerTargetX = ((containerW - outerW) / 2f).coerceAtLeast(0f)
-    val pickerTargetY = with(density) { 54.dp.toPx() }
+    val pickerTargetY = topSafeY
 
-    val soloDefaultX = (containerW - outerW) / 2f
-    val soloDefaultY = (containerH - outerH - with(density) { 28.dp.toPx() })
-      .coerceAtLeast(with(density) { 64.dp.toPx() })
-
-    var soloSavedX by remember { mutableStateOf<Float?>(null) }
-    var soloSavedY by remember { mutableStateOf<Float?>(null) }
+    var soloCornerX by remember { mutableStateOf(1f) } // 0f = left, 1f = right
+    var soloCornerY by remember { mutableStateOf(1f) } // 0f = top, 1f = bottom
     var isDraggingVideo by remember { mutableStateOf(false) }
 
     val animX = remember { Animatable(pickerTargetX) }
     val animY = remember { Animatable(pickerTargetY) }
 
-    LaunchedEffect(isPickerOpen, pickerTargetX, pickerTargetY, soloDefaultX, soloDefaultY) {
+    val currentContainerW by rememberUpdatedState(containerW)
+    val currentContainerH by rememberUpdatedState(containerH)
+    val currentOuterW by rememberUpdatedState(outerW)
+    val currentOuterH by rememberUpdatedState(outerH)
+    val currentMinSoloW by rememberUpdatedState(minSoloW)
+    val currentMaxSoloW by rememberUpdatedState(maxSoloW)
+    val currentEdgeMarginPx by rememberUpdatedState(edgeMarginPx)
+    val currentTopSafeY by rememberUpdatedState(topSafeY)
+    val currentRightSafeX by rememberUpdatedState(rightSafeX)
+    val currentBottomSafeY by rememberUpdatedState(bottomSafeY)
+
+    LaunchedEffect(
+      isPickerOpen,
+      isDraggingVideo,
+      pickerTargetX,
+      pickerTargetY,
+      soloCornerX,
+      soloCornerY,
+      rightSafeX,
+      bottomSafeY,
+    ) {
       if (!isDraggingVideo) {
         val tx = if (isPickerOpen) {
           pickerTargetX
         } else {
-          (soloSavedX ?: soloDefaultX).coerceIn(0f, (containerW - outerW).coerceAtLeast(0f))
+          if (soloCornerX < 0.5f) edgeMarginPx else rightSafeX
         }
         val ty = if (isPickerOpen) {
           pickerTargetY
         } else {
-          (soloSavedY ?: soloDefaultY).coerceIn(
-            with(density) { 50.dp.toPx() },
-            (containerH - outerH).coerceAtLeast(0f),
-          )
+          if (soloCornerY < 0.5f) topSafeY else bottomSafeY
         }
         launch { animX.animateTo(tx, spring(dampingRatio = 0.72f, stiffness = 420f)) }
         launch { animY.animateTo(ty, spring(dampingRatio = 0.72f, stiffness = 420f)) }
@@ -502,29 +529,48 @@ fun YouTubePlayerOverlay(
     Box(
       modifier = Modifier
         .offset { IntOffset(animX.value.roundToInt(), animY.value.roundToInt()) }
-        .pointerInput(isPickerOpen, containerW, containerH, outerW, outerH) {
+        .pointerInput(isPickerOpen) {
           if (!isPickerOpen) {
-            detectDragGestures(
-              onDragStart = { isDraggingVideo = true },
-              onDragCancel = { isDraggingVideo = false },
-              onDragEnd = {
-                isDraggingVideo = false
-                soloSavedX = animX.value
-                soloSavedY = animY.value
-              },
-              onDrag = { change, dragAmount ->
-                change.consume()
-                val nextX = (animX.value + dragAmount.x).coerceIn(0f, (containerW - outerW).coerceAtLeast(0f))
-                val nextY = (animY.value + dragAmount.y).coerceIn(
-                  with(density) { 46.dp.toPx() },
-                  (containerH - outerH).coerceAtLeast(0f),
-                )
-                scope.launch {
-                  animX.snapTo(nextX)
-                  animY.snapTo(nextY)
-                }
-              },
+            detectTapGestures(
+              onDoubleTap = { onNextTrack() },
             )
+          }
+        }
+        .pointerInput(isPickerOpen) {
+          if (!isPickerOpen) {
+            awaitEachGesture {
+              awaitFirstDown(requireUnconsumed = false)
+              var moved = false
+              do {
+                val event = awaitPointerEvent()
+                val zoom = event.calculateZoom()
+                val pan = event.calculatePan()
+                val hasZoom = abs(zoom - 1f) > 0.01f
+                val hasPan = pan.getDistanceSquared() > 1f
+                if (hasZoom || hasPan) {
+                  moved = true
+                  isDraggingVideo = true
+                  if (hasZoom) {
+                    soloWidthDp = (soloWidthDp * zoom).coerceIn(currentMinSoloW, currentMaxSoloW)
+                  }
+                  val nextX = (animX.value + pan.x).coerceIn(currentEdgeMarginPx, currentRightSafeX)
+                  val nextY = (animY.value + pan.y).coerceIn(currentTopSafeY, currentBottomSafeY)
+                  scope.launch {
+                    animX.snapTo(nextX)
+                    animY.snapTo(nextY)
+                  }
+                  event.changes.forEach { it.consume() }
+                }
+              } while (event.changes.any { it.pressed })
+
+              if (moved) {
+                val centerX = animX.value + currentOuterW / 2f
+                val centerY = animY.value + currentOuterH / 2f
+                soloCornerX = if (centerX < currentContainerW / 2f) 0f else 1f
+                soloCornerY = if (centerY < currentContainerH / 2f) 0f else 1f
+                isDraggingVideo = false
+              }
+            }
           }
         }
         .padding(10.dp)
@@ -893,6 +939,7 @@ private fun DirectYouTubeEmbedWebView(
       }
     },
     update = { wv ->
+      wv.invalidateOutline()
       val targetUrl = buildEmbedUrl(trackId, upcomingPlaylistParam)
       if (wv.tag != targetUrl) {
         val headers = mapOf("Referer" to "https://${wv.context.packageName}")

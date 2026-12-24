@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
@@ -29,6 +30,7 @@ data class WebViewCallbacks(
   val onNavigationStateChanged: (url: String, title: String, canGoBack: Boolean) -> Unit,
   val onRoutesDiscovered: (jsonPayload: String) -> Unit,
   val onLiveStatusUpdated: (status: String, notification: String, hasUnread: Boolean) -> Unit,
+  val onSceneChanged: (scene: String) -> Unit = {},
   val onError: (description: String) -> Unit,
   val onExternalUrl: (uri: Uri) -> Unit,
   val onShowFileChooser: (callback: ValueCallback<Array<Uri>>?, params: WebChromeClient.FileChooserParams?) -> Boolean,
@@ -38,9 +40,6 @@ data class WebViewCallbacks(
 )
 
 object WebViewFactory {
-  private const val MOBILE_UA =
-    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
-
   @SuppressLint("SetJavaScriptEnabled")
   fun createFastWebView(
     context: Context,
@@ -50,7 +49,13 @@ object WebViewFactory {
     val mainHandler = Handler(Looper.getMainLooper())
 
     return WebView(context).apply {
-      setLayerType(View.LAYER_TYPE_HARDWARE, null)
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      // Keep default layer type inside Compose AndroidView to prevent half-screen / stale frame overlap.
+      setLayerType(View.LAYER_TYPE_NONE, null)
+      setBackgroundColor(android.graphics.Color.parseColor("#061826"))
       isHorizontalScrollBarEnabled = false
       isVerticalScrollBarEnabled = false
       overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -64,22 +69,20 @@ object WebViewFactory {
         domStorageEnabled = true
         databaseEnabled = true
         useWideViewPort = true
-        loadWithOverviewMode = true
+        loadWithOverviewMode = false
         loadsImagesAutomatically = true
-        setSupportZoom(true)
-        builtInZoomControls = true
+        setSupportZoom(false)
+        builtInZoomControls = false
         displayZoomControls = false
+        textZoom = 100
         mediaPlaybackRequiresUserGesture = false
         javaScriptCanOpenWindowsAutomatically = false
         setSupportMultipleWindows(false)
         allowFileAccess = false
         allowContentAccess = true
-        userAgentString = MOBILE_UA
-        cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+        userAgentString = userAgentString.replace("; wv", "")
+        cacheMode = WebSettings.LOAD_DEFAULT
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          offscreenPreRaster = true
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           safeBrowsingEnabled = true
         }
@@ -115,6 +118,16 @@ object WebViewFactory {
               if (isOfficialCubitaHost(host)) {
                 callbacks.onNavigationStateChanged(url, title, canGoBack())
                 evaluateJavascript(RouteScannerScript.SCAN_JS, null)
+              }
+            }
+          }
+
+          @JavascriptInterface
+          fun onSceneChanged(scene: String) {
+            mainHandler.post {
+              val host = runCatching { Uri.parse(this@apply.url ?: "").host }.getOrNull()
+              if (isOfficialCubitaHost(host)) {
+                callbacks.onSceneChanged(scene)
               }
             }
           }
