@@ -1,0 +1,49 @@
+<resources>
+    <string name="app_name">Cubita Go</string>
+
+    <string name="cd_menu">Opciones del juego</string>
+    <string name="cd_menu_notification">Nueva notificación</string>
+    <string name="cd_status_pill">Estado: %1$s</string>
+
+    <string name="menu_youtube">YouTube</string>
+    <string name="menu_books">Libros</string>
+    <string name="menu_calculator">Calculadora</string>
+    <string name="menu_refresh_game_items">Actualizar menú</string>
+
+    <string name="opacity_subtle">Sutil</string>
+    <string name="opacity_medium">Media</string>
+    <string name="opacity_strong">Intensa</string>
+
+    <string name="accent_aqua_desc">Color Caribe Aqua</string>
+    <string name="accent_coral_desc">Color Coral Atardecer</string>
+    <string name="accent_gold_desc">Color Oro Malecón</string>
+
+    <string name="yt_add_link_hint">Pega link de YouTube…</string>
+    <string name="yt_empty_custom">Pega arriba cualquier link de YouTube para guardarlo en tu lista.</string>
+    <string name="cd_add_yt_link">Agregar link</string>
+    <string name="cd_delete_track">Quitar video</string>
+    <string name="cd_autoplay_toggle">Reproducción continua</string>
+    <string name="cd_open_youtube">Abrir en YouTube</string>
+    <string name="cd_hide_video">Ocultar video</string>
+    <string name="cd_show_video">Mostrar video</string>
+    <string name="cd_close_youtube">Cerrar YouTube</string>
+    <string name="cd_prev_track">Anterior</string>
+    <string name="cd_next_track">Siguiente</string>
+
+    <string name="cd_books_back">Volver a libros</string>
+    <string name="cd_close_books">Cerrar libros</string>
+
+    <string name="calc_mode_basic">Básico</string>
+    <string name="calc_mode_currency">Monedas</string>
+    <string name="calc_empty_rates">Agrega tus tasas reales del juego (ej: CUB, Fulas, Oro) para convertir al instante.</string>
+    <string name="cd_close_calculator">Cerrar calculadora</string>
+    <string name="cd_backspace">Borrar</string>
+    <string name="cd_swap_currency">Invertir conversión</string>
+    <string name="cd_add_rate">Guardar tasa</string>
+    <string name="cd_delete_rate">Eliminar tasa</string>
+
+    <string name="offline_title">Conexión interrumpida</string>
+    <string name="offline_body">No se pudo cargar %1$s. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="offline_retry">Reintentar ahora</string>
+    <string name="offline_switch_mirror">Probar %1$s</string>
+</resources>

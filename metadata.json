@@ -1,0 +1,6 @@
+{
+  "name": "Cubita Go",
+  "description": "Navegador flotante estilo Safari ultra rápido y optimizado para jugar Cubita Life con paneles modernos, rutas en vivo y ahorro de datos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
